@@ -435,6 +435,8 @@ class Torpedo:
                     (self.z_d - z) + (1 / self.T_z) * self.z_int
                 )
                 self.z_int += sampleTime * (self.z_d - z)
+                # Anti-windup limit on depth integral
+                self.z_int = max(min(self.z_int, 3.0), -3.0)
 
                 # If Saturated threshold is set properly this is not necessary
                 if abs(self.theta_d) > self.theta_max:
@@ -450,6 +452,8 @@ class Torpedo:
 
             # Euler's integration method (k+1)
             self.theta_int += sampleTime * ssa(self.theta_d - theta)
+            # Anti-windup limit on pitch integral
+            self.theta_int = max(min(self.theta_int, 0.3), -0.3)
 
         else:
             # Wait until speed is high enough to start depth controller
@@ -465,6 +469,11 @@ class Torpedo:
         if not self.init_heading:
             self.psi_d = psi  # On initialization of the autopilot the commanded heading is set to the current heading
             self.init_heading = True
+
+        # The reference model state psi_d is continuous while the setpoint is wrapped to
+        # [-pi, pi): use the equivalent setpoint nearest to psi_d so the model never
+        # takes the long way round when the setpoint crosses +-180 deg
+        psi_ref = self.psi_d + ssa(psi_ref - self.psi_d)
 
         # Integral SMC with 3rd-order reference model
         [delta_r, self.e_psi_int, self.psi_d, self.r_d, self.a_d] = integralSMC(
@@ -486,6 +495,10 @@ class Torpedo:
             self.r_max,
             sampleTime,
         )
+
+        # Anti-windup limit on heading integral: during a long turn the rudder is saturated
+        # and the error integral would otherwise keep the vehicle turning past the setpoint
+        self.e_psi_int = max(min(self.e_psi_int, 2.0), -2.0)
 
         self.torque_r = delta_r * 10
         for fin in self.heading_subsystem:

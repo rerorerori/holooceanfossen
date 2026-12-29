@@ -64,34 +64,37 @@ class FossenInterface:
         Args:
             vehicle_name: Araç adı
             state: HoloOcean tick() çıktısı (ham state dict)
-            dr_state: Opsiyonel — EKF dead reckoning'den gelen 19-elemanlı
-                      DynamicsSensor formatında durum vektörü.
-                      None ise ground-truth DynamicsSensor kullanılır.
+            dr_state: Opsiyonel — seyrüsefer filtresinden gelen 19-elemanlı
+                      DynamicsSensor formatında durum vektörü. Verilirse yalnızca
+                      otopilot bu kestirimi kullanır; aracın dinamiği her zaman
+                      ground-truth DynamicsSensor ile hesaplanır.
         """
         vehicle = self.vehicles[vehicle_name]
 
-        if dr_state is not None:
-            # EKF navigasyon — sensörden değil EKF'ten oku
-            x = dr_state
-        elif self.multi_agent_scenario:
-            x = state[vehicle_name]["DynamicsSensor"]
+        if self.multi_agent_scenario:
+            x_gt = state[vehicle_name]["DynamicsSensor"]
         else:
-            x = state["DynamicsSensor"]
+            x_gt = state["DynamicsSensor"]
 
         # From world frame state change to body frame in correct coordinate sys
-        eta, nu = convert_NWU_to_NED(x)
+        eta, nu = convert_NWU_to_NED(x_gt)
+        # State seen by the autopilot: navigation estimate if given, else truth
+        if dr_state is None:
+            eta_nav, nu_nav = eta, nu
+        else:
+            eta_nav, nu_nav = convert_NWU_to_NED(dr_state)
 
         t = state["t"]
 
         # Vehicle specific control systems
         if vehicle.controlMode == "depthAutopilot":
-            vehicle.u_control = vehicle.depthAutopilot(eta, nu, self.sampleTime)
+            vehicle.u_control = vehicle.depthAutopilot(eta_nav, nu_nav, self.sampleTime)
         elif vehicle.controlMode == "headingAutopilot":
-            vehicle.u_control = vehicle.headingAutopilot(eta, nu, self.sampleTime)
+            vehicle.u_control = vehicle.headingAutopilot(eta_nav, nu_nav, self.sampleTime)
         elif vehicle.controlMode == "depthHeadingAutopilot":
-            vehicle.u_control = vehicle.depthHeadingAutopilot(eta, nu, self.sampleTime)
+            vehicle.u_control = vehicle.depthHeadingAutopilot(eta_nav, nu_nav, self.sampleTime)
         elif vehicle.controlMode == "DPcontrol":
-            vehicle.u_control = vehicle.DPcontrol(eta, nu, self.sampleTime)
+            vehicle.u_control = vehicle.DPcontrol(eta_nav, nu_nav, self.sampleTime)
         elif vehicle.controlMode == "stepInput":
             vehicle.u_control = vehicle.stepInput(t)
         elif vehicle.controlMode == "manualControl":
@@ -105,11 +108,6 @@ class FossenInterface:
         )
 
         # return the acceleration in world frame for holoocean
-        # ground-truth x kullan (HoloOcean state'e yazacak)
-        if self.multi_agent_scenario:
-            x_gt = state[vehicle_name]["DynamicsSensor"]
-        else:
-            x_gt = state.get("DynamicsSensor", x)
         return convert_NED_to_NWU(x_gt, nu_dot)
 
 
